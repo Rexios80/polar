@@ -23,6 +23,8 @@ void main() async {
       PolarSdkFeature.hts,
       PolarSdkFeature.sleepData,
       PolarSdkFeature.temperatureData,
+      PolarSdkFeature.watchFacesConfiguration,
+      PolarSdkFeature.telemetry,
       if (Platform.isIOS) PolarSdkFeature.offlineRecording,
       if (Platform.isAndroid) PolarSdkFeature.trainingData,
     }),
