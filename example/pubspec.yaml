@@ -13,6 +13,7 @@ dependencies:
     path: ../
 
   uuid: ^4.0.0
+  material_ui: ^1.12.0
 
 dev_dependencies:
   integration_test:
