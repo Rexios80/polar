@@ -1,7 +1,6 @@
 import CoreBluetooth
 import Flutter
 import PolarBleSdk
-import RxSwift
 import UIKit
 
 private let encoder = JSONEncoder()
@@ -15,6 +14,32 @@ private func jsonEncode(_ value: Encodable) -> String? {
   }
 
   return data
+}
+
+private func streamToSink<T, E: Encodable>(
+  _ stream: AsyncThrowingStream<T, Error>,
+  events: @escaping FlutterEventSink,
+  errorCode: String,
+  encode: @escaping (T) -> E
+) -> Task<Void, Never> {
+  Task { @MainActor in
+    do {
+      for try await data in stream {
+        guard !Task.isCancelled else { return }
+        guard let encoded = jsonEncode(encode(data)) else { continue }
+        events(encoded)
+      }
+      guard !Task.isCancelled else { return }
+      events(FlutterEndOfEventStream)
+    } catch is CancellationError {
+      return
+    } catch {
+      guard !Task.isCancelled else { return }
+      events(
+        FlutterError(
+          code: errorCode, message: error.localizedDescription, details: nil))
+    }
+  }
 }
 
 public class PolarPlugin:
@@ -72,8 +97,8 @@ public class PolarPlugin:
       channel.dispose()
     }
     streamingChannels.removeAll()
-    searchSubscription?.dispose()
-    searchSubscription = nil
+    searchTask?.cancel()
+    searchTask = nil
     guard api != nil else { return }
     api.cleanup()
     api.observer = nil
@@ -173,36 +198,23 @@ public class PolarPlugin:
     return nil
   }
 
-  var searchSubscription: Disposable?
+  var searchTask: Task<Void, Never>?
   lazy var searchHandler = StreamHandler(
     onListen: { _, events in
       self.initApi()
 
-      self.searchSubscription = self.api.searchForDevice().subscribe(
-        onNext: { data in
-          guard let data = jsonEncode(PolarDeviceInfoCodable(data))
-          else { return }
-          DispatchQueue.main.async {
-            events(data)
-          }
-        },
-        onError: { error in
-          DispatchQueue.main.async {
-            events(
-              FlutterError(
-                code: "Error in searchForDevice", message: error.localizedDescription, details: nil)
-            )
-          }
-        },
-        onCompleted: {
-          DispatchQueue.main.async {
-            events(FlutterEndOfEventStream)
-          }
-        })
+      self.searchTask?.cancel()
+      self.searchTask = streamToSink(
+        self.api.searchForDevice(),
+        events: events,
+        errorCode: "Error in searchForDevice",
+        encode: PolarDeviceInfoCodable.init
+      )
       return nil
     },
     onCancel: { _ in
-      self.searchSubscription?.dispose()
+      self.searchTask?.cancel()
+      self.searchTask = nil
       return nil
     })
 
@@ -220,29 +232,53 @@ public class PolarPlugin:
     result(nil)
   }
 
+  private func runAsync(
+    _ result: @escaping FlutterResult,
+    errorCode: String,
+    _ operation: @escaping () async throws -> Void
+  ) {
+    Task { @MainActor in
+      do {
+        try await operation()
+        result(nil)
+      } catch {
+        result(
+          FlutterError(code: errorCode, message: error.localizedDescription, details: nil))
+      }
+    }
+  }
+
+  private func runAsyncValue(
+    _ result: @escaping FlutterResult,
+    errorCode: String,
+    _ operation: @escaping () async throws -> Any?
+  ) {
+    Task { @MainActor in
+      do {
+        if let value = try await operation() {
+          result(value)
+        }
+      } catch {
+        result(
+          FlutterError(code: errorCode, message: error.localizedDescription, details: nil))
+      }
+    }
+  }
+
   func getAvailableOnlineStreamDataTypes(
     _ call: FlutterMethodCall, _ result: @escaping FlutterResult
   ) {
     let identifier = call.arguments as! String
 
-    _ = api.getAvailableOnlineStreamDataTypes(identifier).subscribe(
-      onSuccess: { data in
-        guard let data = jsonEncode(data.map { PolarDeviceDataType.allCases.firstIndex(of: $0)! })
-        else {
-          result(
-            FlutterError(
-              code: "Unable to get available online stream data types", message: nil, details: nil
-            ))
-          return
-        }
-        result(data)
-      },
-      onFailure: {
-        result(
-          FlutterError(
-            code: "Unable to get available online stream data types",
-            message: $0.localizedDescription, details: nil))
-      })
+    runAsyncValue(result, errorCode: "Unable to get available online stream data types") {
+      let data = try await self.api.getAvailableOnlineStreamDataTypes(identifier)
+      guard let data = jsonEncode(data.map { PolarDeviceDataType.allCases.firstIndex(of: $0)! })
+      else {
+        return FlutterError(
+          code: "Unable to get available online stream data types", message: nil, details: nil)
+      }
+      return data
+    }
   }
 
   func getAvailableHrServiceDataTypes(
@@ -250,24 +286,15 @@ public class PolarPlugin:
   ) {
     let identifier = call.arguments as! String
 
-    _ = api.getAvailableHRServiceDataTypes(identifier: identifier).subscribe(
-      onSuccess: { data in
-        guard let data = jsonEncode(data.map { PolarDeviceDataType.allCases.firstIndex(of: $0)! })
-        else {
-          result(
-            FlutterError(
-              code: "Unable to get available HR service data types", message: nil, details: nil
-            ))
-          return
-        }
-        result(data)
-      },
-      onFailure: {
-        result(
-          FlutterError(
-            code: "Unable to get available HR service data types",
-            message: $0.localizedDescription, details: nil))
-      })
+    runAsyncValue(result, errorCode: "Unable to get available HR service data types") {
+      let data = try await self.api.getAvailableHRServiceDataTypes(identifier: identifier)
+      guard let data = jsonEncode(data.map { PolarDeviceDataType.allCases.firstIndex(of: $0)! })
+      else {
+        return FlutterError(
+          code: "Unable to get available HR service data types", message: nil, details: nil)
+      }
+      return data
+    }
   }
 
   func requestStreamSettings(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) throws {
@@ -275,18 +302,11 @@ public class PolarPlugin:
     let identifier = arguments[0] as! String
     let feature = PolarDeviceDataType.allCases[arguments[1] as! Int]
 
-    _ = api.requestStreamSettings(identifier, feature: feature).subscribe(
-      onSuccess: { data in
-        guard let data = jsonEncode(PolarSensorSettingCodable(data))
-        else { return }
-        result(data)
-      },
-      onFailure: {
-        result(
-          FlutterError(
-            code: "Unable to request stream settings", message: $0.localizedDescription,
-            details: nil))
-      })
+    runAsyncValue(result, errorCode: "Unable to request stream settings") {
+      jsonEncode(
+        PolarSensorSettingCodable(
+          try await self.api.requestStreamSettings(identifier, feature: feature)))
+    }
   }
 
   func startRecording(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -296,70 +316,40 @@ public class PolarPlugin:
     let interval = RecordingInterval(rawValue: arguments[2] as! Int)!
     let sampleType = SampleType(rawValue: arguments[3] as! Int)!
 
-    _ = api.startRecording(
-      identifier,
-      exerciseId: exerciseId,
-      interval: interval,
-      sampleType: sampleType
-    ).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error starting recording", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error starting recording") {
+      try await self.api.startRecording(
+        identifier, exerciseId: exerciseId, interval: interval, sampleType: sampleType)
+    }
   }
 
   func stopRecording(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
 
-    _ = api.stopRecording(identifier).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error stopping recording", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error stopping recording") {
+      try await self.api.stopRecording(identifier)
+    }
   }
 
   func requestRecordingStatus(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
 
-    _ = api.requestRecordingStatus(identifier).subscribe(
-      onSuccess: { data in
-        result([data.ongoing, data.entryId])
-      },
-      onFailure: { error in
-        result(
-          FlutterError(
-            code: "Error stopping recording", message: error.localizedDescription, details: nil))
-      })
+    runAsyncValue(result, errorCode: "Error requesting recording status") {
+      let data = try await self.api.requestRecordingStatus(identifier)
+      return [data.ongoing, data.entryId]
+    }
   }
 
   func listExercises(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
 
-    var exercises = [String]()
-    _ = api.fetchStoredExerciseList(identifier).subscribe(
-      onNext: { data in
-        guard let data = jsonEncode(PolarExerciseEntryCodable(data))
-        else {
-          return
-        }
+    runAsyncValue(result, errorCode: "Error listing exercises") {
+      var exercises = [String]()
+      for try await data in self.api.listExercises(identifier) {
+        guard let data = jsonEncode(PolarExerciseEntryCodable(data)) else { continue }
         exercises.append(data)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error listing exercises", message: error.localizedDescription, details: nil))
-      },
-      onCompleted: {
-        result(exercises)
-      })
+      }
+      return exercises
+    }
   }
 
   func fetchExercise(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -371,19 +361,10 @@ public class PolarPlugin:
         .data(using: .utf8)!
     ).data
 
-    _ = api.fetchExercise(identifier, entry: entry).subscribe(
-      onSuccess: { data in
-        guard let data = jsonEncode(PolarExerciseDataCodable(data))
-        else {
-          return
-        }
-        result(data)
-      },
-      onFailure: { error in
-        result(
-          FlutterError(
-            code: "Error  fetching exercise", message: error.localizedDescription, details: nil))
-      })
+    runAsyncValue(result, errorCode: "Error fetching exercise") {
+      jsonEncode(
+        PolarExerciseDataCodable(try await self.api.fetchExercise(identifier, entry: entry)))
+    }
   }
 
   func removeExercise(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -395,15 +376,9 @@ public class PolarPlugin:
         .data(using: .utf8)!
     ).data
 
-    _ = api.removeExercise(identifier, entry: entry).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error removing exercise", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error removing exercise") {
+      try await self.api.removeExercise(identifier, entry: entry)
+    }
   }
 
   func setLedConfig(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -414,71 +389,40 @@ public class PolarPlugin:
       from: (arguments[1] as! String)
         .data(using: .utf8)!
     ).data
-    _ = api.setLedConfig(identifier, ledConfig: config).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error setting led config", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error setting led config") {
+      try await self.api.setLedConfig(identifier, ledConfig: config)
+    }
   }
 
   func doFactoryReset(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let arguments = call.arguments as! [Any]
     let identifier = arguments[0] as! String
     let preservePairingInformation = arguments[1] as! Bool
-    _ = api.doFactoryReset(identifier, preservePairingInformation: preservePairingInformation)
-      .subscribe(
-        onCompleted: {
-          result(nil)
-        },
-        onError: { error in
-          result(
-            FlutterError(
-              code: "Error doing factory reset", message: error.localizedDescription, details: nil))
-        })
+    runAsync(result, errorCode: "Error doing factory reset") {
+      try await self.api.doFactoryReset(
+        identifier, preservePairingInformation: preservePairingInformation)
+    }
   }
 
   func enableSdkMode(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
-    _ = api.enableSDKMode(identifier).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error enabling SDK mode", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error enabling SDK mode") {
+      try await self.api.enableSDKMode(identifier)
+    }
   }
 
   func disableSdkMode(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
-    _ = api.disableSDKMode(identifier).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error disabling SDK mode", message: error.localizedDescription, details: nil))
-      })
+    runAsync(result, errorCode: "Error disabling SDK mode") {
+      try await self.api.disableSDKMode(identifier)
+    }
   }
 
   func isSdkModeEnabled(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
-    _ = api.isSDKModeEnabled(identifier).subscribe(
-      onSuccess: {
-        result($0)
-      },
-      onFailure: { error in
-        result(
-          FlutterError(
-            code: "Error checking SDK mode status", message: error.localizedDescription,
-            details: nil))
-      })
+    runAsyncValue(result, errorCode: "Error checking SDK mode status") {
+      try await self.api.isSDKModeEnabled(identifier)
+    }
   }
 
   func doFirstTimeUse(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -489,38 +433,17 @@ public class PolarPlugin:
       from: (arguments[1] as! String).data(using: .utf8)!
     ).data
 
-    _ = api.doFirstTimeUse(identifier, ftuConfig: config).subscribe(
-      onCompleted: {
-        result(nil)
-      },
-      onError: { error in
-        result(
-          FlutterError(
-            code: "Error doing first time use",
-            message: error.localizedDescription,
-            details: nil
-          ))
-      }
-    )
+    runAsync(result, errorCode: "Error doing first time use") {
+      try await self.api.doFirstTimeUse(identifier, ftuConfig: config)
+    }
   }
 
   func isFtuDone(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let identifier = call.arguments as! String
 
-    _ = api.isFtuDone(identifier).subscribe(
-      onSuccess: { isFtuDone in
-        result(isFtuDone)
-      },
-      onFailure: { error in
-        result(
-          FlutterError(
-            code: "Error checking FTU status",
-            message: error.localizedDescription,
-            details: nil
-          )
-        )
-      }
-    )
+    runAsyncValue(result, errorCode: "Error checking FTU status") {
+      try await self.api.isFtuDone(identifier)
+    }
   }
 
   private func success(_ event: String, data: Any? = nil) {
@@ -547,12 +470,12 @@ public class PolarPlugin:
     success("deviceConnected", data: data)
   }
 
-  public func deviceDisconnected(_ polarDeviceInfo: PolarDeviceInfo, pairingError: Bool) {
+  public func deviceDisconnected(_ polarDeviceInfo: PolarDeviceInfo, info: PolarBleDisconnectInfo) {
     guard let data = jsonEncode(PolarDeviceInfoCodable(polarDeviceInfo))
     else {
       return
     }
-    success("deviceDisconnected", data: [data, pairingError])
+    success("deviceDisconnected", data: [data, info.recoveryAction == .removePairingAndPairAgain])
   }
 
   public func batteryLevelReceived(_ identifier: String, batteryLevel: UInt) {
@@ -564,12 +487,6 @@ public class PolarPlugin:
   ) {
     success(
       "batteryChargingStatusReceived", data: [identifier, String(describing: chargingStatus)])
-  }
-
-  public func batteryPowerSourcesStateReceived(
-    _ identifier: String, powerSourcesState: BleBasClient.PowerSourcesState
-  ) {
-    // TODO
   }
 
   public func blePowerOn() {
@@ -608,22 +525,6 @@ public class PolarPlugin:
   ) {
     success("disInformationReceived", data: [identifier, key, value])
   }
-
-  // MARK: Deprecated functions
-
-  public func streamingFeaturesReady(
-    _ identifier: String, streamingFeatures: Set<PolarBleSdk.PolarDeviceDataType>
-  ) {
-    // Do nothing
-  }
-
-  public func hrFeatureReady(_ identifier: String) {
-    // Do nothing
-  }
-
-  public func ftpFeatureReady(_ identifier: String) {
-    // Do nothing
-  }
 }
 
 class StreamHandler: NSObject, FlutterStreamHandler {
@@ -649,31 +550,13 @@ class StreamHandler: NSObject, FlutterStreamHandler {
   }
 }
 
-protocol AnyObservable {
-  func anySubscribe(
-    onNext: ((Any) -> Void)?,
-    onError: ((Swift.Error) -> Void)?,
-    onCompleted: (() -> Void)?
-  ) -> Disposable
-}
-
-extension Observable: AnyObservable {
-  public func anySubscribe(
-    onNext: ((Any) -> Void)? = nil,
-    onError: ((Swift.Error) -> Void)? = nil,
-    onCompleted: (() -> Void)? = nil
-  ) -> Disposable {
-    subscribe(onNext: onNext, onError: onError, onCompleted: onCompleted)
-  }
-}
-
 class StreamingChannel: NSObject, FlutterStreamHandler {
   let api: PolarBleApi
   let identifier: String
   let feature: PolarDeviceDataType
   let channel: FlutterEventChannel
 
-  var subscription: Disposable?
+  var streamTask: Task<Void, Never>?
 
   init(
     _ messenger: FlutterBinaryMessenger, _ name: String, _ api: PolarBleApi, _ identifier: String,
@@ -699,62 +582,51 @@ class StreamingChannel: NSObject, FlutterStreamHandler {
         .data(using: .utf8)!
     ).data
 
-    let stream: AnyObservable
-    switch feature {
-    case .ecg:
-      stream = api.startEcgStreaming(identifier, settings: settings!)
-    case .acc:
-      stream = api.startAccStreaming(identifier, settings: settings!)
-    case .ppg:
-      stream = api.startPpgStreaming(identifier, settings: settings!)
-    case .ppi:
-      stream = api.startPpiStreaming(identifier)
-    case .gyro:
-      stream = api.startGyroStreaming(identifier, settings: settings!)
-    case .magnetometer:
-      stream = api.startMagnetometerStreaming(identifier, settings: settings!)
-    case .hr:
-      stream = api.startHrStreaming(identifier)
-    case .temperature:
-      stream = api.startTemperatureStreaming(identifier, settings: settings!)
-    case .pressure:
-      stream = api.startPressureStreaming(identifier, settings: settings!)
-    case .skinTemperature:
-      stream = api.startSkinTemperatureStreaming(identifier, settings: settings!)
+    streamTask?.cancel()
+
+    func start<T>(_ stream: AsyncThrowingStream<T, Error>) {
+      streamTask = streamToSink(
+        stream,
+        events: events,
+        errorCode: "Error while streaming",
+        encode: PolarDataCodable.init
+      )
     }
 
-    subscription = stream.anySubscribe(
-      onNext: { data in
-        guard let data = jsonEncode(PolarDataCodable(data)) else {
-          return
-        }
-        DispatchQueue.main.async {
-          events(data)
-        }
-      },
-      onError: { error in
-        DispatchQueue.main.async {
-          events(
-            FlutterError(
-              code: "Error while streaming", message: error.localizedDescription, details: nil))
-        }
-      },
-      onCompleted: {
-        DispatchQueue.main.async {
-          events(FlutterEndOfEventStream)
-        }
-      })
+    switch feature {
+    case .ecg:
+      start(api.startEcgStreaming(identifier, settings: settings!))
+    case .acc:
+      start(api.startAccStreaming(identifier, settings: settings!))
+    case .ppg:
+      start(api.startPpgStreaming(identifier, settings: settings!))
+    case .ppi:
+      start(api.startPpiStreaming(identifier))
+    case .gyro:
+      start(api.startGyroStreaming(identifier, settings: settings!))
+    case .magnetometer:
+      start(api.startMagnetometerStreaming(identifier, settings: settings!))
+    case .hr:
+      start(api.startHrStreaming(identifier))
+    case .temperature:
+      start(api.startTemperatureStreaming(identifier, settings: settings!))
+    case .pressure:
+      start(api.startPressureStreaming(identifier, settings: settings!))
+    case .skinTemperature:
+      start(api.startSkinTemperatureStreaming(identifier, settings: settings!))
+    }
 
     return nil
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    subscription?.dispose()
+    streamTask?.cancel()
+    streamTask = nil
     return nil
   }
 
   func dispose() {
-    subscription?.dispose()
+    streamTask?.cancel()
     channel.setStreamHandler(nil)
   }
 }

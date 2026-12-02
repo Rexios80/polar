@@ -25,7 +25,6 @@ void main() async {
       PolarSdkFeature.temperatureData,
       PolarSdkFeature.watchFacesConfiguration,
       PolarSdkFeature.telemetry,
-      if (Platform.isIOS) PolarSdkFeature.offlineRecording,
       if (Platform.isAndroid) PolarSdkFeature.trainingData,
     }),
   );

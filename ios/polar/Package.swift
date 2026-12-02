@@ -6,20 +6,22 @@ import PackageDescription
 let package = Package(
   name: "polar",
   platforms: [
-    .iOS("14.0")
+    .iOS("15.0")
   ],
   products: [
     .library(name: "polar", targets: ["polar"])
   ],
   dependencies: [
-    .package(url: "https://github.com/polarofficial/polar-ble-sdk.git", .exact("6.16.1"))
+    .package(name: "FlutterFramework", path: "../FlutterFramework"),
+    .package(url: "https://github.com/polarofficial/polar-ble-sdk.git", exact: "9.0.0"),
   ],
   targets: [
     .target(
       name: "polar",
       dependencies: [
-        .product(name: "PolarBleSdk", package: "polar-ble-sdk")
-      ],
+        .product(name: "FlutterFramework", package: "FlutterFramework"),
+        .product(name: "PolarBleSdk", package: "polar-ble-sdk"),
+      ]
     )
   ]
 )
