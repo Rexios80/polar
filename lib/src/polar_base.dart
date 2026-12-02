@@ -612,18 +612,11 @@ class Polar {
   ///
   /// - Parameters:
   ///   - identifier: polar device id or UUID
-  ///   - preservePairingInformation: preserve pairing information during factory reset
   /// - Returns: Completable stream
   ///   - success: when factory reset notification sent to device
   ///   - onError: see `PolarErrors` for possible errors invoked
-  Future<void> doFactoryReset(
-    String identifier,
-    bool preservePairingInformation,
-  ) {
-    return _methodChannel.invokeMethod('doFactoryReset', [
-      identifier,
-      preservePairingInformation,
-    ]);
+  Future<void> doFactoryReset(String identifier) {
+    return _methodChannel.invokeMethod('doFactoryReset', identifier);
   }
 
   ///  Enables SDK mode.

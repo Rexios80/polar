@@ -291,7 +291,7 @@ void testMisc(String identifier, {required bool supportsLedConfig}) {
       );
     }
 
-    await polar.doFactoryReset(identifier, false);
+    await polar.doFactoryReset(identifier);
     await disconnect(identifier);
   });
 }

@@ -395,12 +395,9 @@ public class PolarPlugin:
   }
 
   func doFactoryReset(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    let arguments = call.arguments as! [Any]
-    let identifier = arguments[0] as! String
-    let preservePairingInformation = arguments[1] as! Bool
+    let identifier = call.arguments as! String
     runAsync(result, errorCode: "Error doing factory reset") {
-      try await self.api.doFactoryReset(
-        identifier, preservePairingInformation: preservePairingInformation)
+      try await self.api.doFactoryReset(identifier)
     }
   }
 
