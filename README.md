@@ -24,13 +24,9 @@ If you use location services in your app, remove `android:maxSdkVersion="30"` fr
 
 ### iOS
 
-Change the deployment target in Xcode to iOS 14+
+Change the deployment target in Xcode to iOS 15+
 
-Podfile:
-
-```ruby
-platform :ios, '14.0'
-```
+Swift Package Manager is required (CocoaPods is no longer supported by Polar SDK 9.0.0+).
 
 Info.plist:
 
