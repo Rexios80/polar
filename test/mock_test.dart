@@ -174,7 +174,15 @@ class EventHandler extends MockStreamHandler {
   void emitDisconnected() {
     _sink?.success({
       'event': 'deviceDisconnected',
-      'data': [info, false],
+      'data': [
+        info,
+        jsonEncode(
+          const PolarBleDisconnectInfo(
+            reason: PolarBleDisconnectReason.connectionLost,
+            recoveryAction: PolarBleRecoveryAction.none,
+          ),
+        ),
+      ],
     });
   }
 }

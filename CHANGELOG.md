@@ -5,6 +5,7 @@
 - BREAKING: Minimum iOS version is now `15.0`
 - BREAKING: Drops CocoaPods support (Swift Package Manager is required on iOS)
 - BREAKING: Removes `preservePairingInformation` parameter from `doFactoryReset`
+- BREAKING: Replaces `pairingError` with `disconnectInfo` (`PolarBleDisconnectInfo`) on `PolarDeviceDisconnectedEvent`
 - Adds `PolarSdkFeature.spo2TestData`, `watchFacesConfiguration`, and `telemetry`
 
 ## 7.12.0

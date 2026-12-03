@@ -83,11 +83,9 @@ class PolarDeviceDisconnectedEvent {
   /// The polar device info
   final PolarDeviceInfo info;
 
-  /// If this disconnect was caused by a pairing error
-  ///
-  /// iOS only. See https://github.com/polarofficial/polar-ble-sdk/releases/tag/5.2.0
-  final bool pairingError;
+  /// Detailed disconnect reason and recommended recovery action
+  final PolarBleDisconnectInfo disconnectInfo;
 
   /// Constructor
-  const PolarDeviceDisconnectedEvent(this.info, this.pairingError);
+  const PolarDeviceDisconnectedEvent(this.info, this.disconnectInfo);
 }

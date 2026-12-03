@@ -621,9 +621,7 @@ class PolarWrapper(
     ) {
         success(
             "deviceDisconnected",
-            // The second argument is the `pairingError` field on iOS
-            // Since Android doesn't implement that, always send false
-            listOf(gson.toJson(polarDeviceInfo), false),
+            listOf(gson.toJson(polarDeviceInfo), gson.toJson(info)),
         )
     }
 

@@ -468,11 +468,12 @@ public class PolarPlugin:
   }
 
   public func deviceDisconnected(_ polarDeviceInfo: PolarDeviceInfo, info: PolarBleDisconnectInfo) {
-    guard let data = jsonEncode(PolarDeviceInfoCodable(polarDeviceInfo))
+    guard let data = jsonEncode(PolarDeviceInfoCodable(polarDeviceInfo)),
+      let disconnectInfo = jsonEncode(PolarBleDisconnectInfoCodable(info))
     else {
       return
     }
-    success("deviceDisconnected", data: [data, info.recoveryAction == .removePairingAndPairAgain])
+    success("deviceDisconnected", data: [data, disconnectInfo])
   }
 
   public func batteryLevelReceived(_ identifier: String, batteryLevel: UInt) {

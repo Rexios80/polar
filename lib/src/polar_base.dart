@@ -106,7 +106,7 @@ class Polar {
       .map(
         (e) => PolarDeviceDisconnectedEvent(
           PolarDeviceInfo.fromJson(jsonDecode(e.data[0])),
-          e.data[1],
+          PolarBleDisconnectInfo.fromJson(jsonDecode(e.data[1])),
         ),
       );
 
