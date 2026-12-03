@@ -71,13 +71,22 @@ enum PolarSdkFeature {
 
   /// Feature to control device power/reset behavior via device control
   /// notifications.
-  deviceControl;
+  deviceControl,
+
+  /// Feature to receive SPO2 test data from Polar device.
+  spo2TestData,
+
+  /// Feature to configure watch face complications on PolarOS watches.
+  watchFacesConfiguration,
+
+  /// Feature to receive telemetry data from Polar devices.
+  telemetry;
 
   static const _prefixFeature = 'FEATURE_';
   static const _prefixFeaturePolar = 'FEATURE_POLAR_';
 
   String get _platformPrefix => switch (this) {
-    hr || deviceInfo || batteryInfo || hts => _prefixFeature,
+    hr || deviceInfo || batteryInfo || hts || telemetry => _prefixFeature,
     _ => _prefixFeaturePolar,
   };
 
@@ -91,7 +100,10 @@ enum PolarSdkFeature {
       featureString = featureString.substring(_prefixFeature.length);
     }
 
-    return values.byName(featureString.camelCase);
+    return switch (featureString.camelCase) {
+      'telemetryDataStreaming' => PolarSdkFeature.telemetry,
+      final name => values.byName(name),
+    };
   }
 
   /// Convert a [PolarSdkFeature] to json
