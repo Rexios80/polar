@@ -33,6 +33,29 @@ class PolarDeviceInfoCodable: Encodable {
   }
 }
 
+class PolarBleDisconnectInfoCodable: Encodable {
+  let data: PolarBleDisconnectInfo
+
+  required init(_ data: PolarBleDisconnectInfo) {
+    self.data = data
+  }
+
+  enum CodingKeys: String, CodingKey {
+    case reason
+    case recoveryAction
+    case deviceCommand
+  }
+
+  func encode(to encoder: Encoder) {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try? container.encode(String(describing: data.reason), forKey: .reason)
+    try? container.encode(String(describing: data.recoveryAction), forKey: .recoveryAction)
+    if let deviceCommand = data.deviceCommand {
+      try? container.encode(String(describing: deviceCommand), forKey: .deviceCommand)
+    }
+  }
+}
+
 class PolarDataCodable<T>: Encodable {
   let data: T
 

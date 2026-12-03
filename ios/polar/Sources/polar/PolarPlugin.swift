@@ -395,12 +395,9 @@ public class PolarPlugin:
   }
 
   func doFactoryReset(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
-    let arguments = call.arguments as! [Any]
-    let identifier = arguments[0] as! String
-    let preservePairingInformation = arguments[1] as! Bool
+    let identifier = call.arguments as! String
     runAsync(result, errorCode: "Error doing factory reset") {
-      try await self.api.doFactoryReset(
-        identifier, preservePairingInformation: preservePairingInformation)
+      try await self.api.doFactoryReset(identifier)
     }
   }
 
@@ -471,11 +468,12 @@ public class PolarPlugin:
   }
 
   public func deviceDisconnected(_ polarDeviceInfo: PolarDeviceInfo, info: PolarBleDisconnectInfo) {
-    guard let data = jsonEncode(PolarDeviceInfoCodable(polarDeviceInfo))
+    guard let data = jsonEncode(PolarDeviceInfoCodable(polarDeviceInfo)),
+      let disconnectInfo = jsonEncode(PolarBleDisconnectInfoCodable(info))
     else {
       return
     }
-    success("deviceDisconnected", data: [data, info.recoveryAction == .removePairingAndPairAgain])
+    success("deviceDisconnected", data: [data, disconnectInfo])
   }
 
   public func batteryLevelReceived(_ identifier: String, batteryLevel: UInt) {

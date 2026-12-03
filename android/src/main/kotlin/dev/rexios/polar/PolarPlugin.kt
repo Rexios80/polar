@@ -474,14 +474,8 @@ class PolarPlugin :
         call: MethodCall,
         result: Result,
     ) {
-        val arguments = call.arguments as List<*>
-        val identifier = arguments[0] as String
-        val preservePairingInformation = arguments[1] as Boolean
-
-        launchMethod(result) {
-            @Suppress("DEPRECATION")
-            wrapper.api.doFactoryReset(identifier, preservePairingInformation)
-        }
+        val identifier = call.arguments as String
+        launchMethod(result) { wrapper.api.doFactoryReset(identifier) }
     }
 
     private fun enableSdkMode(
@@ -627,9 +621,7 @@ class PolarWrapper(
     ) {
         success(
             "deviceDisconnected",
-            // The second argument is the `pairingError` field on iOS
-            // Since Android doesn't implement that, always send false
-            listOf(gson.toJson(polarDeviceInfo), false),
+            listOf(gson.toJson(polarDeviceInfo), gson.toJson(info)),
         )
     }
 

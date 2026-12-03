@@ -1,3 +1,13 @@
+## 8.0.0
+
+- Upgrades Polar SDK to `9.0.0`
+- BREAKING: Minimum Android SDK version is now `26`
+- BREAKING: Minimum iOS version is now `15.0`
+- BREAKING: Drops CocoaPods support (Swift Package Manager is required on iOS)
+- BREAKING: Removes `preservePairingInformation` parameter from `doFactoryReset`
+- BREAKING: Replaces `pairingError` with `disconnectInfo` (`PolarBleDisconnectInfo`) on `PolarDeviceDisconnectedEvent`
+- Adds `PolarSdkFeature.spo2TestData`, `watchFacesConfiguration`, and `telemetry`
+
 ## 7.12.0
 
 - Upgrades Polar SDK to `6.16.1` (by [@dcajal](https://github.com/dcajal) in [#77](https://github.com/Rexios80/polar/pull/77))
