@@ -14,12 +14,12 @@ import com.google.gson.JsonSerializationContext
 import com.google.gson.JsonSerializer
 import com.polar.androidcommunications.api.ble.model.DisInfo
 import com.polar.androidcommunications.api.ble.model.gatt.client.ChargeState
-import com.polar.androidcommunications.api.ble.model.gatt.client.PowerSourcesState
 import com.polar.sdk.api.PolarBleApi
 import com.polar.sdk.api.PolarBleApi.PolarBleSdkFeature
 import com.polar.sdk.api.PolarBleApi.PolarDeviceDataType
-import com.polar.sdk.api.PolarBleApiCallbackProvider
+import com.polar.sdk.api.PolarBleApiCallback
 import com.polar.sdk.api.PolarBleApiDefaultImpl
+import com.polar.sdk.api.PolarBleDisconnectInfo
 import com.polar.sdk.api.PolarH10OfflineExerciseApi.RecordingInterval
 import com.polar.sdk.api.PolarH10OfflineExerciseApi.SampleType
 import com.polar.sdk.api.model.LedConfig
@@ -27,7 +27,6 @@ import com.polar.sdk.api.model.PolarDeviceInfo
 import com.polar.sdk.api.model.PolarExerciseEntry
 import com.polar.sdk.api.model.PolarFirstTimeUseConfig
 import com.polar.sdk.api.model.PolarHealthThermometerData
-import com.polar.sdk.api.model.PolarHrData
 import com.polar.sdk.api.model.PolarSensorSetting
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -40,14 +39,21 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
-import io.reactivex.rxjava3.disposables.Disposable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import java.lang.reflect.Type
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
-
-fun Any?.discard() = Unit
 
 object LocalDateTimeSerializer : JsonDeserializer<LocalDateTime>, JsonSerializer<LocalDateTime> {
     override fun deserialize(
@@ -73,6 +79,21 @@ object LocalDateTimeSerializer : JsonDeserializer<LocalDateTime>, JsonSerializer
 private fun runOnUiThread(runnable: () -> Unit) {
     Handler(Looper.getMainLooper()).post { runnable() }
 }
+
+private fun <T> CoroutineScope.collectToSink(
+    flow: Flow<T>,
+    events: EventSink,
+): Job =
+    launch {
+        try {
+            flow.collect { events.success(gson.toJson(it)) }
+            events.endOfStream()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            events.error(e.toString(), e.message, null)
+        }
+    }
 
 private val gson =
     GsonBuilder()
@@ -107,6 +128,9 @@ class PolarPlugin :
     // Streaming channels
     private val streamingChannels = mutableMapOf<String, StreamingChannel>()
 
+    // Coroutine scope for SDK calls and flows
+    private lateinit var scope: CoroutineScope
+
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         messenger = flutterPluginBinding.binaryMessenger
 
@@ -120,6 +144,7 @@ class PolarPlugin :
         searchChannel.setStreamHandler(searchHandler)
 
         context = flutterPluginBinding.applicationContext
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -128,6 +153,7 @@ class PolarPlugin :
         searchChannel.setStreamHandler(null)
         streamingChannels.values.forEach { it.dispose() }
         shutDown()
+        scope.cancel()
     }
 
     private fun initApi() {
@@ -247,7 +273,7 @@ class PolarPlugin :
 
     private val searchHandler =
         object : EventChannel.StreamHandler {
-            private var searchSubscription: Disposable? = null
+            private var searchJob: Job? = null
 
             override fun onListen(
                 arguments: Any?,
@@ -255,16 +281,8 @@ class PolarPlugin :
             ) {
                 initApi()
 
-                searchSubscription =
-                    wrapper.api.searchForDevice().subscribe({
-                        runOnUiThread { events.success(gson.toJson(it)) }
-                    }, {
-                        runOnUiThread {
-                            events.error(it.toString(), it.message, null)
-                        }
-                    }, {
-                        runOnUiThread { events.endOfStream() }
-                    })
+                searchJob?.cancel()
+                searchJob = scope.collectToSink(wrapper.api.searchForDevice(), events)
             }
 
             override fun onCancel(arguments: Any?) {
@@ -272,8 +290,8 @@ class PolarPlugin :
             }
 
             fun dispose() {
-                searchSubscription?.dispose()
-                searchSubscription = null
+                searchJob?.cancel()
+                searchJob = null
             }
         }
 
@@ -288,7 +306,7 @@ class PolarPlugin :
 
         if (streamingChannels[name] == null) {
             streamingChannels[name] =
-                StreamingChannel(messenger, name, wrapper.api, identifier, feature)
+                StreamingChannel(messenger, name, wrapper.api, identifier, feature, scope)
         }
 
         result.success(null)
@@ -338,16 +356,9 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        wrapper.api
-            .getAvailableOnlineStreamDataTypes(identifier)
-            .subscribe({
-                runOnUiThread { result.success(gson.toJson(it)) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            gson.toJson(wrapper.api.getAvailableOnlineStreamDataTypes(identifier))
+        }
     }
 
     private fun getAvailableHrServiceDataTypes(
@@ -356,16 +367,9 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        wrapper.api
-            .getAvailableHRServiceDataTypes(identifier)
-            .subscribe({
-                runOnUiThread { result.success(gson.toJson(it)) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            gson.toJson(wrapper.api.getAvailableHRServiceDataTypes(identifier))
+        }
     }
 
     private fun requestStreamSettings(
@@ -376,16 +380,9 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val feature = gson.fromJson(arguments[1] as String, PolarDeviceDataType::class.java)
 
-        wrapper.api
-            .requestStreamSettings(identifier, feature)
-            .subscribe({
-                runOnUiThread { result.success(gson.toJson(it)) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            gson.toJson(wrapper.api.requestStreamSettings(identifier, feature))
+        }
     }
 
     private fun startRecording(
@@ -398,16 +395,9 @@ class PolarPlugin :
         val interval = gson.fromJson(arguments[2] as String, RecordingInterval::class.java)
         val sampleType = gson.fromJson(arguments[3] as String, SampleType::class.java)
 
-        wrapper.api
-            .startRecording(identifier, exerciseId, interval, sampleType)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            wrapper.api.startRecording(identifier, exerciseId, interval, sampleType)
+        }
     }
 
     private fun stopRecording(
@@ -416,16 +406,7 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        wrapper.api
-            .stopRecording(identifier)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.stopRecording(identifier) }
     }
 
     private fun requestRecordingStatus(
@@ -434,16 +415,10 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        wrapper.api
-            .requestRecordingStatus(identifier)
-            .subscribe({
-                runOnUiThread { result.success(listOf(it.first, it.second)) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            val status = wrapper.api.requestRecordingStatus(identifier)
+            listOf(status.ongoing, status.entryId)
+        }
     }
 
     private fun listExercises(
@@ -452,19 +427,12 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        val exercises = mutableListOf<String>()
-        wrapper.api
-            .listExercises(identifier)
-            .subscribe({
-                exercises.add(gson.toJson(it))
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            }, {
-                result.success(exercises)
-            })
-            .discard()
+        launchMethod(result) {
+            wrapper.api
+                .listExercises(identifier)
+                .map(gson::toJson)
+                .toList()
+        }
     }
 
     private fun fetchExercise(
@@ -475,16 +443,9 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val entry = gson.fromJson(arguments[1] as String, PolarExerciseEntry::class.java)
 
-        wrapper.api
-            .fetchExercise(identifier, entry)
-            .subscribe({
-                result.success(gson.toJson(it))
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            gson.toJson(wrapper.api.fetchExercise(identifier, entry))
+        }
     }
 
     private fun removeExercise(
@@ -495,16 +456,7 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val entry = gson.fromJson(arguments[1] as String, PolarExerciseEntry::class.java)
 
-        wrapper.api
-            .removeExercise(identifier, entry)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.removeExercise(identifier, entry) }
     }
 
     private fun setLedConfig(
@@ -515,16 +467,7 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val config = gson.fromJson(arguments[1] as String, LedConfig::class.java)
 
-        wrapper.api
-            .setLedConfig(identifier, config)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.setLedConfig(identifier, config) }
     }
 
     private fun doFactoryReset(
@@ -535,16 +478,10 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val preservePairingInformation = arguments[1] as Boolean
 
-        wrapper.api
-            .doFactoryReset(identifier, preservePairingInformation)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) {
+            @Suppress("DEPRECATION")
+            wrapper.api.doFactoryReset(identifier, preservePairingInformation)
+        }
     }
 
     private fun enableSdkMode(
@@ -552,16 +489,7 @@ class PolarPlugin :
         result: Result,
     ) {
         val identifier = call.arguments as String
-        wrapper.api
-            .enableSDKMode(identifier)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.enableSDKMode(identifier) }
     }
 
     private fun disableSdkMode(
@@ -569,16 +497,7 @@ class PolarPlugin :
         result: Result,
     ) {
         val identifier = call.arguments as String
-        wrapper.api
-            .disableSDKMode(identifier)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.disableSDKMode(identifier) }
     }
 
     private fun isSdkModeEnabled(
@@ -586,16 +505,7 @@ class PolarPlugin :
         result: Result,
     ) {
         val identifier = call.arguments as String
-        wrapper.api
-            .isSDKModeEnabled(identifier)
-            .subscribe({
-                runOnUiThread { result.success(it) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.isSDKModeEnabled(identifier) }
     }
 
     private fun doFirstTimeUse(
@@ -606,16 +516,7 @@ class PolarPlugin :
         val identifier = arguments[0] as String
         val ftuConfig = gson.fromJson(arguments[1] as String, PolarFirstTimeUseConfig::class.java)
 
-        wrapper.api
-            .doFirstTimeUse(identifier, ftuConfig)
-            .subscribe({
-                runOnUiThread { result.success(null) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.doFirstTimeUse(identifier, ftuConfig) }
     }
 
     private fun isFtuDone(
@@ -624,16 +525,23 @@ class PolarPlugin :
     ) {
         val identifier = call.arguments as String
 
-        wrapper.api
-            .isFtuDone(identifier)
-            .subscribe({ isFtuDone ->
-                runOnUiThread { result.success(isFtuDone) }
-            }, {
-                runOnUiThread {
-                    result.error(it.toString(), it.message, null)
-                }
-            })
-            .discard()
+        launchMethod(result) { wrapper.api.isFtuDone(identifier) }
+    }
+
+    private fun launchMethod(
+        result: Result,
+        block: suspend () -> Any?,
+    ) {
+        scope.launch {
+            try {
+                val value = block()
+                result.success(if (value is Unit) null else value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                result.error(e.toString(), e.message, null)
+            }
+        }
     }
 }
 
@@ -642,10 +550,11 @@ class PolarWrapper(
     val api: PolarBleApi =
         PolarBleApiDefaultImpl.defaultImplementation(
             context,
-            PolarBleSdkFeature.values().toSet(),
+            PolarBleSdkFeature.entries.toSet() -
+                PolarBleSdkFeature.FEATURE_COMPANION_DEVICE_MANAGEMENT,
         ),
     private val sinks: MutableMap<Int, EventSink> = mutableMapOf(),
-) : PolarBleApiCallbackProvider {
+) : PolarBleApiCallback() {
     init {
         api.setApiCallback(this)
     }
@@ -712,7 +621,10 @@ class PolarWrapper(
         success("deviceConnecting", gson.toJson(polarDeviceInfo))
     }
 
-    override fun deviceDisconnected(polarDeviceInfo: PolarDeviceInfo) {
+    override fun deviceDisconnected(
+        polarDeviceInfo: PolarDeviceInfo,
+        info: PolarBleDisconnectInfo,
+    ) {
         success(
             "deviceDisconnected",
             // The second argument is the `pairingError` field on iOS
@@ -756,21 +668,6 @@ class PolarWrapper(
     ) {
         // Do nothing
     }
-
-    override fun powerSourcesStateReceived(
-        identifier: String,
-        powerSourcesState: PowerSourcesState,
-    ) {
-        TODO("Not yet implemented")
-    }
-
-    @Deprecated("", replaceWith = ReplaceWith(""))
-    override fun hrNotificationReceived(
-        identifier: String,
-        data: PolarHrData.PolarHrSample,
-    ) {
-        // Do nothing
-    }
 }
 
 class StreamingChannel(
@@ -779,9 +676,10 @@ class StreamingChannel(
     private val api: PolarBleApi,
     private val identifier: String,
     private val feature: PolarDeviceDataType,
+    private val scope: CoroutineScope,
     private val channel: EventChannel = EventChannel(messenger, name),
 ) : EventChannel.StreamHandler {
-    private var subscription: Disposable? = null
+    private var job: Job? = null
 
     init {
         channel.setStreamHandler(this)
@@ -845,26 +743,28 @@ class StreamingChannel(
                 PolarDeviceDataType.LOCATION -> {
                     api.startLocationStreaming(identifier, settings)
                 }
+
+                PolarDeviceDataType.DERIVED_MEASUREMENT -> {
+                    events.error(
+                        "UnsupportedOperationException",
+                        "Derived measurement streaming is not supported",
+                        null,
+                    )
+                    return
+                }
             }
 
-        subscription =
-            stream.subscribe({
-                runOnUiThread { events.success(gson.toJson(it)) }
-            }, {
-                runOnUiThread {
-                    events.error(it.toString(), it.message, null)
-                }
-            }, {
-                runOnUiThread { events.endOfStream() }
-            })
+        job?.cancel()
+        job = scope.collectToSink(stream, events)
     }
 
     override fun onCancel(arguments: Any?) {
-        subscription?.dispose()
+        job?.cancel()
+        job = null
     }
 
     fun dispose() {
-        subscription?.dispose()
+        job?.cancel()
         channel.setStreamHandler(null)
     }
 }
