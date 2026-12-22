@@ -32,7 +32,7 @@ class Polar {
       _instance ??= Polar._(bluetoothScanNeverForLocation);
 
   late final _eventStream = _eventChannel
-      .receiveBroadcastStream(identityHashCode(this))
+      .receiveBroadcastStream()
       .map((e) => (e as Map).cast<String, dynamic>())
       .map(PolarEventWrapper.fromJson);
 

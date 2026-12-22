@@ -160,6 +160,7 @@ class PolarPlugin :
         if (wrapperInternal == null) {
             wrapperInternal = PolarWrapper(context)
         }
+        wrapper.addPlugin(this)
     }
 
     override fun onMethodCall(
@@ -263,12 +264,11 @@ class PolarPlugin :
         events: EventSink,
     ) {
         initApi()
-        wrapper.addSink(arguments as Int, events)
+        wrapper.addSink(this, events)
     }
 
     override fun onCancel(arguments: Any?) {
-        val id = arguments as? Int ?: return
-        wrapper.removeSink(id)
+        wrapperInternal?.removeSink(this)
     }
 
     private val searchHandler =
@@ -341,10 +341,7 @@ class PolarPlugin :
         streamingChannels.values.forEach { it.dispose() }
         streamingChannels.clear()
         searchHandler.dispose()
-        // Only drop the shared wrapper if the API was really shut down. Other
-        // engines in the same process (for example a background service) may
-        // still be using it.
-        if (wrapperInternal?.shutDown() == true) {
+        if (wrapperInternal?.shutDown(this) == true) {
             wrapperInternal = null
         }
     }
@@ -546,21 +543,27 @@ class PolarWrapper(
             PolarBleSdkFeature.entries.toSet() -
                 PolarBleSdkFeature.FEATURE_COMPANION_DEVICE_MANAGEMENT,
         ),
-    private val sinks: MutableMap<Int, EventSink> = mutableMapOf(),
+    private val sinks: MutableMap<PolarPlugin, EventSink> = mutableMapOf(),
 ) : PolarBleApiCallback() {
+    private val plugins = mutableSetOf<PolarPlugin>()
+
     init {
         api.setApiCallback(this)
     }
 
-    fun addSink(
-        id: Int,
-        sink: EventSink,
-    ) {
-        sinks[id] = sink
+    fun addPlugin(plugin: PolarPlugin) {
+        plugins.add(plugin)
     }
 
-    fun removeSink(id: Int) {
-        sinks.remove(id)
+    fun addSink(
+        plugin: PolarPlugin,
+        sink: EventSink,
+    ) {
+        sinks[plugin] = sink
+    }
+
+    fun removeSink(plugin: PolarPlugin) {
+        sinks.remove(plugin)
     }
 
     private fun success(
@@ -570,10 +573,11 @@ class PolarWrapper(
         runOnUiThread { sinks.values.forEach { it.success(mapOf("event" to event, "data" to data)) } }
     }
 
-    /** Returns true if the API was shut down, false if other engines still use it. */
-    fun shutDown(): Boolean {
+    fun shutDown(plugin: PolarPlugin): Boolean {
+        plugins.remove(plugin)
+        sinks.remove(plugin)
         // Do not shutdown the api if other engines are still using it
-        if (sinks.isNotEmpty()) return false
+        if (plugins.isNotEmpty()) return false
         try {
             api.shutDown()
         } catch (e: Exception) {
