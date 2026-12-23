@@ -1,3 +1,8 @@
+## 8.0.1
+
+- Fixes Android multi-engine shutdown tearing down the shared Polar API while other engines are active (by [@rxrdev](https://github.com/rxrdev) in [#80](https://github.com/Rexios80/polar/pull/80))
+- Fixes event sink leaks on hot restart on Android and iOS
+
 ## 8.0.0
 
 - Upgrades Polar SDK to `9.0.0`
