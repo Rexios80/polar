@@ -175,6 +175,8 @@ public class PolarPlugin:
         doFirstTimeUse(call, result)
       case "isFtuDone":
         isFtuDone(call, result)
+      case "get247HrSamples":
+        get247HrSamples(call, result)
       default: result(FlutterMethodNotImplemented)
       }
     } catch {
@@ -440,6 +442,19 @@ public class PolarPlugin:
 
     runAsyncValue(result, errorCode: "Error checking FTU status") {
       try await self.api.isFtuDone(identifier)
+    }
+  }
+
+  func get247HrSamples(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let arguments = call.arguments as! [Any]
+    let identifier = arguments[0] as! String
+    let fromDate = Date(milliseconds: arguments[1] as! Int64)
+    let toDate = Date(milliseconds: arguments[2] as! Int64)
+
+    runAsyncValue(result, errorCode: "Error getting 24/7 HR samples") {
+      jsonEncode(
+        try await self.api.get247HrSamples(
+          identifier: identifier, fromDate: fromDate, toDate: toDate))
     }
   }
 
