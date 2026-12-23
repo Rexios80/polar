@@ -51,7 +51,9 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import java.lang.reflect.Type
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -98,7 +100,15 @@ private fun <T> CoroutineScope.collectToSink(
 private val gson =
     GsonBuilder()
         .registerTypeAdapter(LocalDateTime::class.java, LocalDateTimeSerializer)
-        .create()
+        .registerTypeAdapter(
+            LocalDate::class.java,
+            JsonSerializer<LocalDate> { src, _, _ -> JsonPrimitive(src.toString()) },
+        ).registerTypeAdapter(
+            LocalTime::class.java,
+            JsonSerializer<LocalTime> { src, _, _ ->
+                JsonPrimitive(src.toNanoOfDay() / 1_000_000L)
+            },
+        ).create()
 
 private var wrapperInternal: PolarWrapper? = null
 private val wrapper: PolarWrapper
@@ -250,6 +260,10 @@ class PolarPlugin :
 
             "isFtuDone" -> {
                 isFtuDone(call, result)
+            }
+
+            "get247HrSamples" -> {
+                get247HrSamples(call, result)
             }
 
             else -> {
@@ -520,6 +534,28 @@ class PolarPlugin :
         val identifier = call.arguments as String
 
         launchMethod(result) { wrapper.api.isFtuDone(identifier) }
+    }
+
+    private fun get247HrSamples(
+        call: MethodCall,
+        result: Result,
+    ) {
+        val arguments = call.arguments as List<*>
+        val identifier = arguments[0] as String
+        val fromDate =
+            Instant
+                .ofEpochMilli((arguments[1] as Number).toLong())
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+        val toDate =
+            Instant
+                .ofEpochMilli((arguments[2] as Number).toLong())
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+
+        launchMethod(result) {
+            gson.toJson(wrapper.api.get247HrSamples(identifier, fromDate, toDate))
+        }
     }
 
     private fun launchMethod(

@@ -691,6 +691,39 @@ class Polar {
     return result;
   }
 
+  /// Get 24/7 heart rate samples for a given period.
+  ///
+  /// Requires [PolarSdkFeature.activityData].
+  ///
+  /// - Parameters:
+  ///   - identifier: Polar device id or device address
+  ///   - fromDate: The starting date of the period to retrieve heart rate samples from
+  ///   - toDate: The ending date of the period to retrieve heart rate samples from
+  Future<List<Polar247HrSamplesData>> get247HrSamples(
+    String identifier,
+    DateTime fromDate,
+    DateTime toDate,
+  ) async {
+    final result = await _methodChannel
+        .invokeMethod<String>('get247HrSamples', [
+          identifier,
+          DateTime.utc(
+            fromDate.year,
+            fromDate.month,
+            fromDate.day,
+          ).millisecondsSinceEpoch,
+          DateTime.utc(
+            toDate.year,
+            toDate.month,
+            toDate.day,
+          ).millisecondsSinceEpoch,
+        ]);
+    if (result == null) return [];
+    return (jsonDecode(result) as List)
+        .map((e) => Polar247HrSamplesData.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
   /// Releases the SDK resources.
   Future<void> shutDown() {
     return _methodChannel.invokeMethod('shutDown');

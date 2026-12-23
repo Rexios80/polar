@@ -496,3 +496,34 @@ class PolarFirstTimeUseConfigCodable: Decodable {
     case sleepGoalMinutes
   }
 }
+
+struct Polar247HrSamplesDataCodable: Encodable {
+  let date: String
+  let samples: [Polar247HrSampleCodable]
+
+  init(_ data: Polar247HrSamplesData) {
+    date = String(
+      format: "%04d-%02d-%02d",
+      data.date.year ?? 0,
+      data.date.month ?? 0,
+      data.date.day ?? 0
+    )
+    samples = data.samples.map(Polar247HrSampleCodable.init)
+  }
+}
+
+struct Polar247HrSampleCodable: Encodable {
+  let startTime: Int
+  let hrSamples: [UInt32]
+  let triggerType: String
+
+  init(_ data: Polar247HrSamplesData.Polar247HrSample) {
+    startTime =
+      ((data.time.hour ?? 0) * 3600 + (data.time.minute ?? 0) * 60 + (data.time.second ?? 0))
+      * 1000 + (data.time.nanosecond ?? 0) / 1_000_000
+    hrSamples = data.hrSamples
+    triggerType =
+      data.triggerType?.rawValue
+      ?? Polar247HrSamplesData.AutomaticSampleTriggerType.manual.rawValue
+  }
+}

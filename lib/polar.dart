@@ -12,3 +12,4 @@ export 'src/model/polar_charge_state.dart';
 export 'src/model/polar_streaming.dart';
 export 'src/model/polar_first_time_use_config.dart';
 export 'src/model/polar_ble_disconnect_info.dart';
+export 'src/model/polar_247_hr_samples_data.dart';
