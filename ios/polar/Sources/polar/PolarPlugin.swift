@@ -67,7 +67,7 @@ public class PolarPlugin:
   var streamingChannels = [String: StreamingChannel]()
 
   var api: PolarBleApi!
-  var sinks: [Int: FlutterEventSink] = [:]
+  var events: FlutterEventSink?
 
   init(
     messenger: FlutterBinaryMessenger,
@@ -188,13 +188,12 @@ public class PolarPlugin:
     -> FlutterError?
   {
     initApi()
-    self.sinks[arguments as! Int] = events
+    self.events = events
     return nil
   }
 
   public func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    guard let id = arguments as? Int else { return nil }
-    self.sinks.removeValue(forKey: id)
+    events = nil
     return nil
   }
 
@@ -445,9 +444,7 @@ public class PolarPlugin:
 
   private func success(_ event: String, data: Any? = nil) {
     DispatchQueue.main.async {
-      for sink in self.sinks {
-        sink.value(["event": event, "data": data])
-      }
+      self.events?(["event": event, "data": data])
     }
   }
 
