@@ -454,8 +454,7 @@ public class PolarPlugin:
     runAsyncValue(result, errorCode: "Error getting 24/7 HR samples") {
       jsonEncode(
         try await self.api.get247HrSamples(
-          identifier: identifier, fromDate: fromDate, toDate: toDate
-        ).map(Polar247HrSamplesDataCodable.init))
+          identifier: identifier, fromDate: fromDate, toDate: toDate))
     }
   }
 

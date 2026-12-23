@@ -542,19 +542,17 @@ class PolarPlugin :
     ) {
         val arguments = call.arguments as List<*>
         val identifier = arguments[0] as String
-        val fromDate =
-            Instant
-                .ofEpochMilli((arguments[1] as Number).toLong())
-                .atZone(ZoneOffset.UTC)
-                .toLocalDate()
-        val toDate =
-            Instant
-                .ofEpochMilli((arguments[2] as Number).toLong())
-                .atZone(ZoneOffset.UTC)
-                .toLocalDate()
+
+        fun toLocalDate(ms: Any?) = Instant.ofEpochMilli((ms as Number).toLong()).atZone(ZoneOffset.UTC).toLocalDate()
 
         launchMethod(result) {
-            gson.toJson(wrapper.api.get247HrSamples(identifier, fromDate, toDate))
+            gson.toJson(
+                wrapper.api.get247HrSamples(
+                    identifier,
+                    toLocalDate(arguments[1]),
+                    toLocalDate(arguments[2]),
+                ),
+            )
         }
     }
 

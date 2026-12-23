@@ -704,20 +704,12 @@ class Polar {
     DateTime fromDate,
     DateTime toDate,
   ) async {
-    final result = await _methodChannel
-        .invokeMethod<String>('get247HrSamples', [
-          identifier,
-          DateTime.utc(
-            fromDate.year,
-            fromDate.month,
-            fromDate.day,
-          ).millisecondsSinceEpoch,
-          DateTime.utc(
-            toDate.year,
-            toDate.month,
-            toDate.day,
-          ).millisecondsSinceEpoch,
-        ]);
+    int toUtcDayMillis(DateTime d) =>
+        DateTime.utc(d.year, d.month, d.day).millisecondsSinceEpoch;
+    final result = await _methodChannel.invokeMethod<String>(
+      'get247HrSamples',
+      [identifier, toUtcDayMillis(fromDate), toUtcDayMillis(toDate)],
+    );
     if (result == null) return [];
     return (jsonDecode(result) as List)
         .map((e) => Polar247HrSamplesData.fromJson(e as Map<String, dynamic>))
